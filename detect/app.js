@@ -36,6 +36,7 @@ window.addEventListener('unhandledrejection', (e) => log('error: ' + (e.reason?.
 $('conf').oninput = () => { $('conf-val').textContent = $('conf').value; };
 
 const reid = new ReId(video);
+window.__reid = reid; // debug hook
 let reidBackend = null;
 $('thr').oninput = () => { reid.threshold = parseFloat($('thr').value); $('thr-val').textContent = $('thr').value; };
 $('learn').onchange = () => { reid.autoLearn = $('learn').checked; };
@@ -56,14 +57,28 @@ function renderDevices() {
 }
 renderDevices();
 
-// Tap a recognised-device box: confirm it, correct it, or name a new device.
-$('stage').addEventListener('click', async (e) => {
-  if (!running || !$('recognize').checked) return;
-  const r = video.getBoundingClientRect();
-  const x = (e.clientX - r.left) * video.videoWidth / r.width;
-  const y = (e.clientY - r.top) * video.videoHeight / r.height;
-  const t = reid.trackAt(x, y);
-  if (!t) return;
+let toastTimer;
+function toast(msg) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 1500);
+}
+
+// Tap a box: confirm / correct a recognised device, or name a new one.
+// pointerup on the overlay itself (not a delegated click) so iOS Safari delivers it.
+overlay.addEventListener('pointerup', async (e) => {
+  if (!running) return toast('Start the camera first');
+  if (!$('recognize').checked) return toast('Turn on "recognize saved devices"');
+  if (!reidBackend) return toast('Recognition model still loading…');
+  const r = overlay.getBoundingClientRect();
+  const k = video.videoWidth / r.width;
+  const x = (e.clientX - r.left) * k;
+  const y = (e.clientY - r.top) * (video.videoHeight / r.height);
+  const t = reid.trackAt(x, y, 24 * k); // 24 CSS px of finger slop
+  if (!t) return toast(reid.tracks.length ? 'No box there – tap inside a box' : 'No devices detected');
+  toast(`Tapped ${t.match ? t.match.device.name : t.group}`);
   if (t.match) {
     const d = t.match.device;
     if (confirm(`Is this "${d.name}"? (score ${t.match.score.toFixed(2)})\nOK = yes, remember this view.  Cancel = no, it's a different device.`)) {

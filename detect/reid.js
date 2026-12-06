@@ -193,8 +193,9 @@ export class ReId {
     return visible;
   }
 
-  trackAt(x, y) {
-    const hits = this.tracks.filter((t) => x >= t.x1 && x <= t.x2 && y >= t.y1 && y <= t.y2);
+  // Box under (x, y), allowing `pad` pixels of slop for fingers; smallest box wins.
+  trackAt(x, y, pad = 0) {
+    const hits = this.tracks.filter((t) => x >= t.x1 - pad && x <= t.x2 + pad && y >= t.y1 - pad && y <= t.y2 + pad);
     return hits.sort((a, b) => (a.x2 - a.x1) * (a.y2 - a.y1) - (b.x2 - b.x1) * (b.y2 - b.y1))[0] || null;
   }
 

@@ -12,7 +12,10 @@
   button { font-size: 15px; padding: 6px 12px; }
   #stage { position: relative; display: inline-block; max-width: 100%; }
   video { display: block; max-width: 100%; max-height: 72vh; }
-  #overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  #overlay { position: absolute; inset: 0; width: 100%; height: 100%; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+  #toast { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); background: rgba(0,0,0,.75); color: #fff;
+           padding: 6px 12px; border-radius: 6px; font-size: 14px; pointer-events: none; opacity: 0; transition: opacity .3s; }
+  #toast.show { opacity: 1; transition: none; }
   #stats { padding: 6px 10px; font: 12px ui-monospace, monospace; white-space: pre-wrap; }
   .oiv7 { color: #4cc3ff; } .world { color: #ffb02e; } .panel { color: #5fe07a; } .reid { color: #3ff0ff; }
   #saved { padding: 0 10px; font-size: 14px; } #saved li { margin: 4px 0; }
@@ -35,6 +38,7 @@
 <div id="stage">
   <video id="video" playsinline muted></video>
   <canvas id="overlay"></canvas>
+  <div id="toast"></div>
 </div>
 <div id="stats">Tap “Start camera”. Each ticked model (~45–48 MB) downloads when first used.</div>
 <div id="saved">
