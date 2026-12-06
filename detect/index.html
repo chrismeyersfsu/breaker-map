@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Breaker Map – detection test</title>
+<style>
+  :root { color-scheme: dark; font-family: system-ui, sans-serif; }
+  body { margin: 0; background: #111; color: #eee; }
+  header { padding: 8px 10px; display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; font-size: 14px; }
+  header label { display: flex; gap: 4px; align-items: center; }
+  button { font-size: 15px; padding: 6px 12px; }
+  #stage { position: relative; display: inline-block; max-width: 100%; }
+  video { display: block; max-width: 100%; max-height: 72vh; }
+  #overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  #stats { padding: 6px 10px; font: 12px ui-monospace, monospace; white-space: pre-wrap; }
+  .oiv7 { color: #4cc3ff; } .world { color: #ffb02e; }
+  #log { padding: 0 10px 20px; font: 12px ui-monospace, monospace; color: #f77; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<header>
+  <button id="start">Start camera</button>
+  <label class="oiv7"><input type="checkbox" id="use-oiv7" checked> YOLOv8n Open Images</label>
+  <label class="world"><input type="checkbox" id="use-world" checked> YOLO-World</label>
+  <label><input type="checkbox" id="all-classes"> all OIV7 classes</label>
+  <label>min conf <input type="range" id="conf" min="0.05" max="0.8" step="0.05" value="0.25"><span id="conf-val">0.25</span></label>
+  <label>backend <select id="backend"><option value="webgpu">webgpu</option><option value="wasm">wasm</option></select></label>
+</header>
+<div id="stage">
+  <video id="video" playsinline muted></video>
+  <canvas id="overlay"></canvas>
+</div>
+<div id="stats">Tap “Start camera”. Models (~64 MB total) download on first start.</div>
+<div id="log"></div>
+<script type="module" src="./app.js"></script>
+</body>
+</html>
