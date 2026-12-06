@@ -16,6 +16,15 @@
   #toast { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); background: rgba(0,0,0,.75); color: #fff;
            padding: 6px 12px; border-radius: 6px; font-size: 14px; pointer-events: none; opacity: 0; transition: opacity .3s; }
   #toast.show { opacity: 1; transition: none; }
+  #sheet { position: fixed; left: 0; right: 0; bottom: 0; background: #222; border-top: 1px solid #444; padding: 14px 14px calc(14px + env(safe-area-inset-bottom));
+           display: flex; flex-direction: column; gap: 10px; font-size: 16px; z-index: 10; }
+  #sheet[hidden] { display: none; }
+  #sheet .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  #sheet input { flex: 1; font-size: 18px; padding: 8px; min-width: 0; }
+  #sheet button { font-size: 16px; padding: 8px 14px; }
+  #sheet-mic.listening { background: #c33; color: #fff; }
+  #sheet-status { color: #aaa; font-size: 14px; min-height: 1em; }
+  #sheet-existing button { font-size: 14px; padding: 4px 10px; }
   #stats { padding: 6px 10px; font: 12px ui-monospace, monospace; white-space: pre-wrap; }
   .oiv7 { color: #4cc3ff; } .world { color: #ffb02e; } .panel { color: #5fe07a; } .reid { color: #3ff0ff; }
   #saved { padding: 0 10px; font-size: 14px; } #saved li { margin: 4px 0; }
@@ -41,6 +50,24 @@
   <div id="toast"></div>
 </div>
 <div id="stats">Tap “Start camera”. Each ticked model (~45–48 MB) downloads when first used.</div>
+<div id="sheet" hidden>
+  <strong id="sheet-title"></strong>
+  <div class="row" id="sheet-confirm">
+    <button id="sheet-yes">Yes, that's it</button>
+    <button id="sheet-rename">Rename</button>
+    <button id="sheet-different">Different device</button>
+  </div>
+  <div class="row" id="sheet-entry">
+    <input id="sheet-name" placeholder="Description, e.g. left of sink (optional)" autocomplete="off">
+    <button id="sheet-mic" aria-label="Speak label">🎤</button>
+  </div>
+  <div id="sheet-status"></div>
+  <div class="row" id="sheet-existing"></div>
+  <div class="row">
+    <button id="sheet-save">Save</button>
+    <button id="sheet-cancel">Cancel</button>
+  </div>
+</div>
 <div id="saved">
   <p>Tap a box to save it as a device, or to confirm / correct a recognized one.
      Cyan = recognized, dashed orange = not recognized (shows the closest saved device and its score).</p>

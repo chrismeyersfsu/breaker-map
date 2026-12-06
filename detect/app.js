@@ -1,7 +1,7 @@
 // Live detection test: YOLO-World (devices, breakers), YOLOv8n Open Images, plus device re-identification.
 import { rlog } from './remotelog.js';
 import * as ort from 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.all.min.mjs';
-import { ReId } from './reid.js';
+import { ReId, deviceLabel } from './reid.js';
 
 ort.env.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
 
@@ -47,7 +47,7 @@ function renderDevices() {
   const list = $('devices');
   list.replaceChildren(...reid.devices.map((d) => {
     const li = document.createElement('li');
-    li.textContent = `${d.name} (${d.group}, ${d.views.length} views) `;
+    li.textContent = `${deviceLabel(d)} (${d.views.length} views) `;
     const b = document.createElement('button');
     b.textContent = 'forget';
     b.onclick = () => { reid.forget(d.id); renderDevices(); };
@@ -80,23 +80,101 @@ overlay.addEventListener('pointerup', async (e) => {
   const y = (e.clientY - r.top) * (video.videoHeight / r.height);
   const t = reid.trackAt(x, y, 24 * k); // 24 CSS px of finger slop
   if (!t) return toast(reid.tracks.length ? 'No box there – tap inside a box' : 'No devices detected');
-  toast(`Tapped ${t.match ? t.match.device.name : t.group}`);
-  if (t.match) {
-    const d = t.match.device;
-    if (confirm(`Is this "${d.name}"? (score ${t.match.score.toFixed(2)})\nOK = yes, remember this view.  Cancel = no, it's a different device.`)) {
-      await reid.addView(t, d);
-      renderDevices();
-      return;
-    }
-  }
-  const same = reid.devices.filter((d) => d.group === t.group);
-  const hint = same.length ? `\nExisting ${t.group}s: ${same.map((d) => d.name).join(', ')}` : '';
-  const name = prompt(`Name this ${t.group} (type an existing name to teach it this view).${hint}`, `${t.group} ${same.length + 1}`);
-  if (!name) return;
-  const existing = same.find((d) => d.name.toLowerCase() === name.trim().toLowerCase());
-  if (existing) await reid.addView(t, existing); else await reid.enroll(t, name.trim());
-  renderDevices();
+  rlog('ui', 'tapped', t.match ? `recognized ${deviceLabel(t.match.device)} ${t.match.score.toFixed(2)}` : `new ${t.group}`);
+  openSheet(t); // synchronous up to here: speech recognition must start inside the tap gesture (iOS)
 });
+
+// ---- label sheet: voice (Web Speech API) or typed label --------------------
+const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+let sheetTrack = null;
+let sheetMode = null; // 'new' | 'confirm' | 'rename' | 'different'
+let recognizer = null;
+
+function sheetStatus(msg) { $('sheet-status').textContent = msg; }
+
+function listen() {
+  if (!SpeechRecognition) {
+    sheetStatus('Voice input not supported in this browser – type the label (or use the keyboard mic).');
+    $('sheet-name').focus();
+    return;
+  }
+  recognizer?.abort();
+  const rec = recognizer = new SpeechRecognition();
+  rec.lang = navigator.language || 'en-US';
+  rec.interimResults = true;
+  rec.continuous = false;
+  rec.onstart = () => { $('sheet-mic').classList.add('listening'); sheetStatus('Listening… say the label'); };
+  rec.onresult = (e) => {
+    $('sheet-name').value = Array.from(e.results).map((r) => r[0].transcript).join('').trim();
+    if (e.results[e.results.length - 1].isFinal) {
+      sheetStatus('Got it – tap Save, or 🎤 to say it again');
+      rlog('ui', 'heard:', $('sheet-name').value);
+    }
+  };
+  rec.onerror = (e) => { sheetStatus(`Mic: ${e.error}${e.error === 'not-allowed' ? ' – allow microphone access for this site' : ''}`); rlog('error', 'speech error', e.error); };
+  rec.onend = () => { $('sheet-mic').classList.remove('listening'); if (recognizer === rec) recognizer = null; };
+  try { rec.start(); } catch (err) { sheetStatus(`Mic: ${err.message}`); rlog('error', 'speech start', err); }
+}
+
+function stopListening() { recognizer?.abort(); recognizer = null; }
+
+function setSheetMode(mode) {
+  sheetMode = mode;
+  const t = sheetTrack;
+  const entry = mode !== 'confirm';
+  $('sheet-confirm').hidden = mode !== 'confirm';
+  $('sheet-entry').hidden = !entry;
+  $('sheet-save').hidden = !entry;
+  $('sheet-existing').hidden = mode !== 'new' && mode !== 'different';
+  $('sheet-title').textContent = {
+    new: `New ${t.group}: ${reid.nextCode(t.group)} – say a description (optional)`,
+    confirm: `Is this ${t.match && deviceLabel(t.match.device)}? (score ${t.match?.score.toFixed(2)})`,
+    rename: `Describe ${t.match?.device.code}`,
+    different: `Which ${t.group} is this?`,
+  }[mode];
+  sheetStatus('');
+  if (entry) {
+    $('sheet-name').value = mode === 'rename' ? t.match.device.name : '';
+    listen();
+  }
+}
+
+function openSheet(t) {
+  sheetTrack = t;
+  // Existing devices of the same kind: tap one to say "it's this one" (teaches a new view).
+  $('sheet-existing').replaceChildren(...reid.devices.filter((d) => d.group === t.group && d !== t.match?.device).map((d) => {
+    const b = document.createElement('button');
+    b.textContent = deviceLabel(d);
+    b.onclick = () => finish(() => reid.addView(t, d));
+    return b;
+  }));
+  $('sheet').hidden = false;
+  setSheetMode(t.match ? 'confirm' : 'new');
+}
+
+async function finish(action) {
+  stopListening();
+  $('sheet').hidden = true;
+  keepCameraAlive();
+  if (action) { await action(); renderDevices(); }
+  sheetTrack = sheetMode = null;
+}
+
+$('sheet-mic').onclick = listen;
+$('sheet-cancel').onclick = () => finish(null);
+$('sheet-yes').onclick = () => finish(() => reid.addView(sheetTrack, sheetTrack.match.device));
+$('sheet-rename').onclick = () => setSheetMode('rename');
+$('sheet-different').onclick = () => setSheetMode('different');
+$('sheet-name').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('sheet-save').click(); });
+$('sheet-save').onclick = () => {
+  const name = $('sheet-name').value.trim();
+  const t = sheetTrack;
+  rlog('ui', `save ${sheetMode}:`, name);
+  if (sheetMode === 'rename') return finish(async () => reid.rename(t.match.device, name));
+  const key = name.toLowerCase();
+  const existing = name && reid.devices.find((d) => d.group === t.group && (d.code.toLowerCase() === key || d.name.toLowerCase() === key));
+  finish(() => (existing ? reid.addView(t, existing) : reid.enroll(t, name)));
+};
 if (!navigator.gpu) $('backend').value = 'wasm';
 
 let running = false;
@@ -154,8 +232,33 @@ async function startCamera() {
     video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
   });
   video.srcObject = stream;
+  const track = stream.getVideoTracks()[0];
+  track.onended = () => rlog('warn', 'camera track ended');
+  track.onmute = () => rlog('warn', 'camera track muted');
+  track.onunmute = () => rlog('info', 'camera track unmuted');
   await video.play();
 }
+
+// iOS Safari pauses the camera video around native dialogs and when speech recognition takes
+// the audio session, and can end the camera track. Detection would then run on a frozen frame,
+// so check every loop iteration: resume a paused video, reopen an ended camera.
+let recovering = false;
+async function keepCameraAlive() {
+  if (recovering) return;
+  const track = video.srcObject?.getVideoTracks()[0];
+  if (!track || track.readyState === 'ended') {
+    recovering = true;
+    rlog('warn', 'camera ended – reopening');
+    try { await startCamera(); } catch (e) { rlog('error', 'camera reopen failed', e); toast('Camera stopped – tap Stop, then Start camera'); }
+    recovering = false;
+  } else if (video.paused) {
+    recovering = true;
+    rlog('warn', 'video paused – resuming');
+    try { await video.play(); } catch (e) { rlog('error', 'video resume failed', e); }
+    recovering = false;
+  }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && running) keepCameraAlive(); });
 
 // Letterbox the current video frame into a 640x640 CHW float tensor.
 function preprocess() {
@@ -248,8 +351,8 @@ function draw(results) {
 // the detected type and, if any, the closest saved device and its score (to tune the threshold).
 function labelTracks(tracks) {
   return tracks.map((t) => {
-    if (t.match) return { ...t, color: '#3ff0ff', text: `${t.match.device.name} ${t.match.score.toFixed(2)}` };
-    const near = t.candidate ? `  ? ${t.candidate.device.name} ${t.candidate.score.toFixed(2)}` : '';
+    if (t.match) return { ...t, color: '#3ff0ff', text: `${deviceLabel(t.match.device)} ${t.match.score.toFixed(2)}` };
+    const near = t.candidate ? `  ? ${t.candidate.device.code} ${t.candidate.score.toFixed(2)}` : '';
     return { ...t, dashed: true, text: `${t.group}${t.emb ? '' : ' …'}${near}` };
   });
 }
@@ -258,6 +361,7 @@ let lastStatLog = 0;
 async function loop() {
   let frames = 0, t0 = performance.now(), fps = 0;
   while (running) {
+    await keepCameraAlive();
     const backend = $('backend').value;
     await loadModels(backend);
     const minConf = parseFloat($('conf').value);
@@ -280,7 +384,7 @@ async function loop() {
     if (now - lastStatLog > 5000) {
       lastStatLog = now;
       rlog('stat', `${fps.toFixed(1)} fps`, Object.fromEntries(Object.entries(MODELS).filter(([, m]) => m.session).map(([k, m]) => [k, Math.round(m.ms)])),
-        `reid ${Math.round(reid.ms)} ms`, 'tracks', reid.tracks.map((t) => `${t.match ? t.match.device.name : t.group}${t.candidate ? '~' + t.candidate.score.toFixed(2) : ''}`));
+        `reid ${Math.round(reid.ms)} ms`, 'tracks', reid.tracks.map((t) => `${t.match ? t.match.device.code : t.group}${t.candidate ? '~' + t.candidate.score.toFixed(2) : ''}`));
     }
     $('stats').textContent =
       `backend ${loadedBackend}  ${fps.toFixed(1)} fps  ${video.videoWidth}x${video.videoHeight}\n` +

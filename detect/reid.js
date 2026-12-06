@@ -32,6 +32,16 @@ export const GROUP = {
 };
 export const groupOf = (label) => GROUP[label] || label;
 
+// Short device codes: type prefix + running number (WO1, WO2, SW1, ...). Numbering is per type
+// for now; once devices have rooms it becomes per room, so "Kitchen WO1" identifies a device.
+export const PREFIX = {
+  outlet: 'WO', switch: 'SW', light: 'LT', 'ceiling fan': 'CF', 'smoke detector': 'SD', thermostat: 'TS',
+};
+const prefixOf = (group) => PREFIX[group] || group.split(/\s+/).map((w) => w[0]).join('').toUpperCase();
+
+// "WO1" or "WO1 · left of sink"
+export const deviceLabel = (d) => (d.name ? `${d.code} · ${d.name}` : d.code);
+
 const iou = (a, b) => {
   const ix = Math.max(0, Math.min(a.x2, b.x2) - Math.max(a.x1, b.x1));
   const iy = Math.max(0, Math.min(a.y2, b.y2) - Math.max(a.y1, b.y1));
@@ -68,11 +78,21 @@ export class ReId {
 
   // ---- persistence -------------------------------------------------------
   #load() {
+    let devices;
     try {
-      return (JSON.parse(localStorage.getItem(STORAGE_KEY)) || []).map((d) => ({
+      devices = (JSON.parse(localStorage.getItem(STORAGE_KEY)) || []).map((d) => ({
         ...d, views: d.views.map((v) => ({ tight: fromB64(v.tight), ctx: fromB64(v.ctx) })),
       }));
     } catch { return []; }
+    // Devices saved before codes existed get one now.
+    for (const d of devices) if (!d.code) d.code = this.nextCode(d.group, devices);
+    return devices;
+  }
+
+  nextCode(group, devices = this.devices) {
+    const prefix = prefixOf(group);
+    const used = devices.filter((d) => d.code?.startsWith(prefix)).map((d) => parseInt(d.code.slice(prefix.length), 10) || 0);
+    return `${prefix}${Math.max(0, ...used) + 1}`;
   }
 
   save() {
@@ -206,9 +226,12 @@ export class ReId {
     if (!track.emb) [track.emb] = await this.embed([track]);
   }
 
-  async enroll(track, name) {
+  async enroll(track, name = '') {
     await this.#ensureEmb(track);
-    const device = { id: crypto.randomUUID(), name, group: track.group, views: [track.emb], lastLearn: performance.now() };
+    const device = {
+      id: crypto.randomUUID(), code: this.nextCode(track.group), name, group: track.group,
+      views: [track.emb], lastLearn: performance.now(),
+    };
     this.devices.push(device);
     this.save();
     track.match = track.candidate = { device, score: 1 };
@@ -221,6 +244,11 @@ export class ReId {
     device.lastLearn = performance.now();
     this.save();
     track.match = track.candidate = { device, score: 1 };
+  }
+
+  rename(device, name) {
+    device.name = name;
+    this.save();
   }
 
   forget(id) {
