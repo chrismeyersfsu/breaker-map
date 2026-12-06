@@ -16,7 +16,9 @@ const OIV7_RELEVANT = new Set([
 const MODELS = {
   oiv7: { file: 'models/yolov8n-oiv7.onnx', names: 'models/yolov8n-oiv7.names.json', color: '#4cc3ff', toggle: 'use-oiv7' },
   world: { file: 'models/yolov8s-world.onnx', names: 'models/yolov8s-world.names.json', color: '#ffb02e', toggle: 'use-world' },
+  panel: { file: 'models/yolov8s-world-panel.onnx', names: 'models/yolov8s-world-panel.names.json', color: '#5fe07a', toggle: 'use-panel' },
 };
+const TAGS = { oiv7: 'OI', world: 'W', panel: 'P' };
 
 const $ = (id) => document.getElementById(id);
 const video = $('video');
@@ -37,7 +39,9 @@ let running = false;
 let loadedBackend = null;
 
 async function loadModels(backend) {
+  if (backend !== loadedBackend) for (const m of Object.values(MODELS)) m.session = null;
   for (const [key, m] of Object.entries(MODELS)) {
+    if (!$(m.toggle).checked || m.session) continue;
     $('stats').textContent = `Loading ${key} (${backend})…`;
     m.labels = await (await fetch(m.names)).json();
     m.session = await ort.InferenceSession.create(m.file, { executionProviders: [backend], graphOptimizationLevel: 'all' });
@@ -143,7 +147,7 @@ async function loop() {
   let frames = 0, t0 = performance.now(), fps = 0;
   while (running) {
     const backend = $('backend').value;
-    if (backend !== loadedBackend) await loadModels(backend);
+    await loadModels(backend);
     const minConf = parseFloat($('conf').value);
     const lb = preprocess();
     const results = [];
@@ -153,7 +157,7 @@ async function loop() {
       const out = await m.session.run({ [m.session.inputNames[0]]: lb.tensor });
       m.ms = 0.8 * m.ms + 0.2 * (performance.now() - t);
       const filter = key === 'oiv7' && !$('all-classes').checked ? OIV7_RELEVANT : null;
-      results.push({ color: m.color, tag: key === 'oiv7' ? 'OI' : 'W', boxes: postprocess(out[m.session.outputNames[0]], m.labels, minConf, filter, lb) });
+      results.push({ color: m.color, tag: TAGS[key], boxes: postprocess(out[m.session.outputNames[0]], m.labels, minConf, filter, lb) });
     }
     draw(results);
     frames++;
@@ -161,9 +165,8 @@ async function loop() {
     if (now - t0 > 1000) { fps = frames * 1000 / (now - t0); frames = 0; t0 = now; }
     $('stats').textContent =
       `backend ${loadedBackend}  ${fps.toFixed(1)} fps  ${video.videoWidth}x${video.videoHeight}\n` +
-      `OI (blue)    ${MODELS.oiv7.ms.toFixed(0)} ms  ${results.find((r) => r.tag === 'OI')?.boxes.length ?? '-'} boxes\n` +
-      `W  (orange)  ${MODELS.world.ms.toFixed(0)} ms  ${results.find((r) => r.tag === 'W')?.boxes.length ?? '-'} boxes\n` +
-      `World prompts: ${MODELS.world.labels.join(', ')}`;
+      Object.entries(MODELS).filter(([, m]) => m.session).map(([key, m]) =>
+        `${TAGS[key].padEnd(3)} ${m.ms.toFixed(0).padStart(5)} ms  ${results.find((r) => r.tag === TAGS[key])?.boxes.length ?? '-'} boxes  ${key === 'oiv7' ? '' : m.labels.join(', ')}`).join('\n');
     await new Promise(requestAnimationFrame);
   }
 }

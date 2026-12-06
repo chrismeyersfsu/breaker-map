@@ -14,15 +14,16 @@
   video { display: block; max-width: 100%; max-height: 72vh; }
   #overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
   #stats { padding: 6px 10px; font: 12px ui-monospace, monospace; white-space: pre-wrap; }
-  .oiv7 { color: #4cc3ff; } .world { color: #ffb02e; }
+  .oiv7 { color: #4cc3ff; } .world { color: #ffb02e; } .panel { color: #5fe07a; }
   #log { padding: 0 10px 20px; font: 12px ui-monospace, monospace; color: #f77; white-space: pre-wrap; }
 </style>
 </head>
 <body>
 <header>
   <button id="start">Start camera</button>
-  <label class="oiv7"><input type="checkbox" id="use-oiv7" checked> YOLOv8n Open Images</label>
-  <label class="world"><input type="checkbox" id="use-world" checked> YOLO-World</label>
+  <label class="world"><input type="checkbox" id="use-world" checked> World: devices</label>
+  <label class="panel"><input type="checkbox" id="use-panel" checked> World: breakers</label>
+  <label class="oiv7"><input type="checkbox" id="use-oiv7"> YOLOv8n Open Images</label>
   <label><input type="checkbox" id="all-classes"> all OIV7 classes</label>
   <label>min conf <input type="range" id="conf" min="0.05" max="0.8" step="0.05" value="0.25"><span id="conf-val">0.25</span></label>
   <label>backend <select id="backend"><option value="webgpu">webgpu</option><option value="wasm">wasm</option></select></label>
@@ -31,7 +32,7 @@
   <video id="video" playsinline muted></video>
   <canvas id="overlay"></canvas>
 </div>
-<div id="stats">Tap “Start camera”. Models (~64 MB total) download on first start.</div>
+<div id="stats">Tap “Start camera”. Each ticked model (~48 MB) downloads when first used.</div>
 <div id="log"></div>
 <script type="module" src="./app.js"></script>
 </body>
