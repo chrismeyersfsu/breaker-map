@@ -1,4 +1,5 @@
 // Live detection test: YOLO-World (devices, breakers), YOLOv8n Open Images, plus device re-identification.
+import { rlog } from './remotelog.js';
 import * as ort from 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.all.min.mjs';
 import { ReId } from './reid.js';
 
@@ -15,9 +16,9 @@ const OIV7_RELEVANT = new Set([
 ]);
 
 const MODELS = {
-  oiv7: { file: 'models/yolov8n-oiv7.onnx', names: 'models/yolov8n-oiv7.names.json', color: '#4cc3ff', toggle: 'use-oiv7' },
-  world: { file: 'models/yolov8s-world.onnx', names: 'models/yolov8s-world.names.json', color: '#ffb02e', toggle: 'use-world' },
-  panel: { file: 'models/yolov8s-world-panel.onnx', names: 'models/yolov8s-world-panel.names.json', color: '#5fe07a', toggle: 'use-panel' },
+  oiv7: { file: 'models/yolov8n-oiv7', color: '#4cc3ff', toggle: 'use-oiv7' },
+  world: { file: 'models/yolov8s-world', color: '#ffb02e', toggle: 'use-world' },
+  panel: { file: 'models/yolov8s-world-panel', color: '#5fe07a', toggle: 'use-panel' },
 };
 const TAGS = { oiv7: 'OI', world: 'W', panel: 'P' };
 
@@ -59,6 +60,7 @@ renderDevices();
 
 let toastTimer;
 function toast(msg) {
+  rlog('ui', 'toast:', msg);
   const el = $('toast');
   el.textContent = msg;
   el.classList.add('show');
@@ -100,13 +102,42 @@ if (!navigator.gpu) $('backend').value = 'wasm';
 let running = false;
 let loadedBackend = null;
 
+// WebGPU gets the fp16 export (half the memory; iOS Safari tabs run out otherwise), falling
+// back to fp32 if fp16 fails. WASM uses fp32. Unticked models are released to free memory.
+async function createSession(base, backend) {
+  const files = backend === 'webgpu' ? [`${base}-fp16.onnx`, `${base}.onnx`] : [`${base}.onnx`];
+  for (const [i, file] of files.entries()) {
+    try {
+      const t = performance.now();
+      const s = await ort.InferenceSession.create(file, { executionProviders: [backend], graphOptimizationLevel: 'all' });
+      rlog('info', `loaded ${file} on ${backend} in ${(performance.now() - t).toFixed(0)} ms`);
+      return s;
+    } catch (e) {
+      rlog('error', `failed ${file} on ${backend}:`, e);
+      if (i === files.length - 1) {
+        if (/out of memory/i.test(String(e?.message || e))) {
+          throw new Error(`${e.message} — Safari ran out of memory. Close this tab, open the page in a new tab, and tick fewer models.`);
+        }
+        throw e;
+      }
+    }
+  }
+}
+
+async function release(m) {
+  const s = m.session;
+  m.session = null;
+  await s?.release?.();
+}
+
 async function loadModels(backend) {
-  if (backend !== loadedBackend) for (const m of Object.values(MODELS)) m.session = null;
+  if (backend !== loadedBackend) for (const m of Object.values(MODELS)) await release(m);
   for (const [key, m] of Object.entries(MODELS)) {
-    if (!$(m.toggle).checked || m.session) continue;
+    if (!$(m.toggle).checked) { if (m.session) { await release(m); rlog('info', `released ${key}`); } continue; }
+    if (m.session) continue;
     $('stats').textContent = `Loading ${key} (${backend})…`;
-    m.labels = await (await fetch(m.names)).json();
-    m.session = await ort.InferenceSession.create(m.file, { executionProviders: [backend], graphOptimizationLevel: 'all' });
+    m.labels = await (await fetch(`${m.file}.names.json`)).json();
+    m.session = await createSession(m.file, backend);
     m.ms = 0;
   }
   if ($('recognize').checked && reidBackend !== backend) {
@@ -223,6 +254,7 @@ function labelTracks(tracks) {
   });
 }
 
+let lastStatLog = 0;
 async function loop() {
   let frames = 0, t0 = performance.now(), fps = 0;
   while (running) {
@@ -245,6 +277,11 @@ async function loop() {
     frames++;
     const now = performance.now();
     if (now - t0 > 1000) { fps = frames * 1000 / (now - t0); frames = 0; t0 = now; }
+    if (now - lastStatLog > 5000) {
+      lastStatLog = now;
+      rlog('stat', `${fps.toFixed(1)} fps`, Object.fromEntries(Object.entries(MODELS).filter(([, m]) => m.session).map(([k, m]) => [k, Math.round(m.ms)])),
+        `reid ${Math.round(reid.ms)} ms`, 'tracks', reid.tracks.map((t) => `${t.match ? t.match.device.name : t.group}${t.candidate ? '~' + t.candidate.score.toFixed(2) : ''}`));
+    }
     $('stats').textContent =
       `backend ${loadedBackend}  ${fps.toFixed(1)} fps  ${video.videoWidth}x${video.videoHeight}\n` +
       Object.entries(MODELS).filter(([, m]) => m.session).map(([key, m]) =>

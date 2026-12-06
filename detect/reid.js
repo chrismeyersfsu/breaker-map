@@ -59,9 +59,11 @@ export class ReId {
   }
 
   async init(backend) {
+    await this.session?.release?.();
     this.session = await ort.InferenceSession.create('models/dinov2-small-fp16.onnx', {
       executionProviders: [backend], graphOptimizationLevel: 'all',
     });
+    console.log(`loaded DINOv2 on ${backend}`);
   }
 
   // ---- persistence -------------------------------------------------------
