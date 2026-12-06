@@ -14,7 +14,8 @@
   video { display: block; max-width: 100%; max-height: 72vh; }
   #overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
   #stats { padding: 6px 10px; font: 12px ui-monospace, monospace; white-space: pre-wrap; }
-  .oiv7 { color: #4cc3ff; } .world { color: #ffb02e; } .panel { color: #5fe07a; }
+  .oiv7 { color: #4cc3ff; } .world { color: #ffb02e; } .panel { color: #5fe07a; } .reid { color: #3ff0ff; }
+  #saved { padding: 0 10px; font-size: 14px; } #saved li { margin: 4px 0; }
   #log { padding: 0 10px 20px; font: 12px ui-monospace, monospace; color: #f77; white-space: pre-wrap; }
 </style>
 </head>
@@ -22,17 +23,26 @@
 <header>
   <button id="start">Start camera</button>
   <label class="world"><input type="checkbox" id="use-world" checked> World: devices</label>
-  <label class="panel"><input type="checkbox" id="use-panel" checked> World: breakers</label>
+  <label class="reid"><input type="checkbox" id="recognize" checked> recognize saved devices</label>
+  <label class="panel"><input type="checkbox" id="use-panel"> World: breakers</label>
   <label class="oiv7"><input type="checkbox" id="use-oiv7"> YOLOv8n Open Images</label>
   <label><input type="checkbox" id="all-classes"> all OIV7 classes</label>
   <label>min conf <input type="range" id="conf" min="0.05" max="0.8" step="0.05" value="0.25"><span id="conf-val">0.25</span></label>
+  <label>match ≥ <input type="range" id="thr" min="0.4" max="0.95" step="0.01" value="0.65"><span id="thr-val">0.65</span></label>
+  <label><input type="checkbox" id="learn" checked> auto-learn views</label>
   <label>backend <select id="backend"><option value="webgpu">webgpu</option><option value="wasm">wasm</option></select></label>
 </header>
 <div id="stage">
   <video id="video" playsinline muted></video>
   <canvas id="overlay"></canvas>
 </div>
-<div id="stats">Tap “Start camera”. Each ticked model (~48 MB) downloads when first used.</div>
+<div id="stats">Tap “Start camera”. Each ticked model (~45–48 MB) downloads when first used.</div>
+<div id="saved">
+  <p>Tap a box to save it as a device, or to confirm / correct a recognized one.
+     Cyan = recognized, dashed orange = not recognized (shows the closest saved device and its score).</p>
+  <strong>Saved devices (<span id="device-count">0</span>)</strong> <button id="forget-all">forget all</button>
+  <ul id="devices"></ul>
+</div>
 <div id="log"></div>
 <script type="module" src="./app.js"></script>
 </body>

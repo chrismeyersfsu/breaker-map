@@ -1,5 +1,6 @@
-// Side-by-side live detection test: YOLOv8n (Open Images V7) vs YOLO-World (baked prompts).
+// Live detection test: YOLO-World (devices, breakers), YOLOv8n Open Images, plus device re-identification.
 import * as ort from 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.all.min.mjs';
+import { ReId } from './reid.js';
 
 ort.env.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
 
@@ -33,6 +34,52 @@ window.addEventListener('error', (e) => log('error: ' + e.message));
 window.addEventListener('unhandledrejection', (e) => log('error: ' + (e.reason?.message || e.reason)));
 
 $('conf').oninput = () => { $('conf-val').textContent = $('conf').value; };
+
+const reid = new ReId(video);
+let reidBackend = null;
+$('thr').oninput = () => { reid.threshold = parseFloat($('thr').value); $('thr-val').textContent = $('thr').value; };
+$('learn').onchange = () => { reid.autoLearn = $('learn').checked; };
+$('forget-all').onclick = () => { if (confirm('Forget all saved devices?')) { reid.forgetAll(); renderDevices(); } };
+
+function renderDevices() {
+  const list = $('devices');
+  list.replaceChildren(...reid.devices.map((d) => {
+    const li = document.createElement('li');
+    li.textContent = `${d.name} (${d.group}, ${d.views.length} views) `;
+    const b = document.createElement('button');
+    b.textContent = 'forget';
+    b.onclick = () => { reid.forget(d.id); renderDevices(); };
+    li.append(b);
+    return li;
+  }));
+  $('device-count').textContent = reid.devices.length;
+}
+renderDevices();
+
+// Tap a recognised-device box: confirm it, correct it, or name a new device.
+$('stage').addEventListener('click', async (e) => {
+  if (!running || !$('recognize').checked) return;
+  const r = video.getBoundingClientRect();
+  const x = (e.clientX - r.left) * video.videoWidth / r.width;
+  const y = (e.clientY - r.top) * video.videoHeight / r.height;
+  const t = reid.trackAt(x, y);
+  if (!t) return;
+  if (t.match) {
+    const d = t.match.device;
+    if (confirm(`Is this "${d.name}"? (score ${t.match.score.toFixed(2)})\nOK = yes, remember this view.  Cancel = no, it's a different device.`)) {
+      await reid.addView(t, d);
+      renderDevices();
+      return;
+    }
+  }
+  const same = reid.devices.filter((d) => d.group === t.group);
+  const hint = same.length ? `\nExisting ${t.group}s: ${same.map((d) => d.name).join(', ')}` : '';
+  const name = prompt(`Name this ${t.group} (type an existing name to teach it this view).${hint}`, `${t.group} ${same.length + 1}`);
+  if (!name) return;
+  const existing = same.find((d) => d.name.toLowerCase() === name.trim().toLowerCase());
+  if (existing) await reid.addView(t, existing); else await reid.enroll(t, name.trim());
+  renderDevices();
+});
 if (!navigator.gpu) $('backend').value = 'wasm';
 
 let running = false;
@@ -46,6 +93,11 @@ async function loadModels(backend) {
     m.labels = await (await fetch(m.names)).json();
     m.session = await ort.InferenceSession.create(m.file, { executionProviders: [backend], graphOptimizationLevel: 'all' });
     m.ms = 0;
+  }
+  if ($('recognize').checked && reidBackend !== backend) {
+    $('stats').textContent = `Loading DINOv2 (${backend})…`;
+    await reid.init(backend);
+    reidBackend = backend;
   }
   loadedBackend = backend;
 }
@@ -108,11 +160,12 @@ function iou(a, b) {
   return inter / ((a.x2 - a.x1) * (a.y2 - a.y1) + (b.x2 - b.x1) * (b.y2 - b.y1) - inter);
 }
 
+// Class-agnostic: overlapping prompts ("wall outlet" / "electrical outlet") keep one box.
 function nms(boxes) {
   boxes.sort((a, b) => b.score - a.score);
   const keep = [];
   for (const b of boxes) {
-    if (keep.every((k) => k.label !== b.label || iou(k, b) < IOU)) keep.push(b);
+    if (keep.every((k) => iou(k, b) < IOU)) keep.push(b);
   }
   return keep;
 }
@@ -130,17 +183,29 @@ function draw(results) {
   for (const { color, boxes, tag } of results) {
     for (const b of boxes) {
       const x = b.x1 * sx, y = b.y1 * sy, w = (b.x2 - b.x1) * sx, h = (b.y2 - b.y1) * sy;
-      octx.strokeStyle = color;
+      octx.strokeStyle = b.color || color;
+      octx.setLineDash(b.dashed ? [8 * devicePixelRatio, 6 * devicePixelRatio] : []);
       octx.strokeRect(x, y, w, h);
-      const text = `${tag} ${b.label} ${(b.score * 100).toFixed(0)}%`;
+      octx.setLineDash([]);
+      const text = b.text || `${tag} ${b.label} ${(b.score * 100).toFixed(0)}%`;
       const tw = octx.measureText(text).width + 6;
       const ty = y > 20 * devicePixelRatio ? y - 18 * devicePixelRatio : y + h;
-      octx.fillStyle = color;
+      octx.fillStyle = b.color || color;
       octx.fillRect(x, ty, tw, 18 * devicePixelRatio);
       octx.fillStyle = '#000';
       octx.fillText(text, x + 3, ty + 14 * devicePixelRatio);
     }
   }
+}
+
+// Recognised devices: solid cyan box with the device name. Unrecognised: dashed orange with
+// the detected type and, if any, the closest saved device and its score (to tune the threshold).
+function labelTracks(tracks) {
+  return tracks.map((t) => {
+    if (t.match) return { ...t, color: '#3ff0ff', text: `${t.match.device.name} ${t.match.score.toFixed(2)}` };
+    const near = t.candidate ? `  ? ${t.candidate.device.name} ${t.candidate.score.toFixed(2)}` : '';
+    return { ...t, dashed: true, text: `${t.group}${t.emb ? '' : ' …'}${near}` };
+  });
 }
 
 async function loop() {
@@ -157,7 +222,9 @@ async function loop() {
       const out = await m.session.run({ [m.session.inputNames[0]]: lb.tensor });
       m.ms = 0.8 * m.ms + 0.2 * (performance.now() - t);
       const filter = key === 'oiv7' && !$('all-classes').checked ? OIV7_RELEVANT : null;
-      results.push({ color: m.color, tag: TAGS[key], boxes: postprocess(out[m.session.outputNames[0]], m.labels, minConf, filter, lb) });
+      let boxes = postprocess(out[m.session.outputNames[0]], m.labels, minConf, filter, lb);
+      if (key === 'world' && $('recognize').checked) boxes = labelTracks(await reid.update(boxes));
+      results.push({ color: m.color, tag: TAGS[key], boxes });
     }
     draw(results);
     frames++;
@@ -166,7 +233,8 @@ async function loop() {
     $('stats').textContent =
       `backend ${loadedBackend}  ${fps.toFixed(1)} fps  ${video.videoWidth}x${video.videoHeight}\n` +
       Object.entries(MODELS).filter(([, m]) => m.session).map(([key, m]) =>
-        `${TAGS[key].padEnd(3)} ${m.ms.toFixed(0).padStart(5)} ms  ${results.find((r) => r.tag === TAGS[key])?.boxes.length ?? '-'} boxes  ${key === 'oiv7' ? '' : m.labels.join(', ')}`).join('\n');
+        `${TAGS[key].padEnd(3)} ${m.ms.toFixed(0).padStart(5)} ms  ${results.find((r) => r.tag === TAGS[key])?.boxes.length ?? '-'} boxes  ${key === 'oiv7' ? '' : m.labels.join(', ')}`).join('\n') +
+      (reidBackend ? `\nID  ${reid.ms.toFixed(0).padStart(5)} ms  (DINOv2, per re-id batch)` : '');
     await new Promise(requestAnimationFrame);
   }
 }
